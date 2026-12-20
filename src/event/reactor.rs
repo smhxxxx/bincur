@@ -1,4 +1,4 @@
-use std::os::fd::AsRawFd;
+use std::{os::fd::AsRawFd, thread, time::Duration};
 use mio::{Events, Interest, Poll, Token, unix::SourceFd};
 use udev::MonitorBuilder;
 use crate::{config, device::{self, DeviceError, DeviceHandler, keyboards::{KEYBOARDS, is_keyboard}}, event::handler::determine_handler};
@@ -44,11 +44,24 @@ impl Reactor {
         KEYBOARDS.with_borrow_mut(|keyboards| {
             keyboards.retain_mut(|(path, keyboard)| {
                 if self.grab_default {
+                    loop {
+                        // If the user is holding any key, poll every 10ms until all keys are released.
+                        match keyboard.get_key_state() {
+                            Ok(state) if state.iter().next().is_none() => break,
+                            Ok(_) => thread::sleep(Duration::from_millis(10)),
+                            Err(e) => {
+                                eprintln!("key state read failed ({}): {e}", path.display());
+                                return false;
+                            }
+                        }
+                    }
+
                     if let Err(e) = keyboard.grab() {
                         eprintln!("grab failed ({}): {e}", path.display());
                         return false;
                     }
                 }
+
                 if let Err(e) = keyboard.set_nonblocking(true) {
                     eprintln!("set_nonblocking failed ({}): {e}", path.display());
                     return false;
